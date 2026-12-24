@@ -12,9 +12,11 @@ use G\Framework\Exception\FrameworkExceptionInterface;
 use G\Framework\Response\ResponseConverterInterface;
 use G\Http\Message\ServerRequestFactory;
 use G\Router\Middleware\RouterMiddleware;
+use JsonSerializable;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-
+use Stringable;
 final class ApplicationFactoryTest extends TestCase
 {
     private const array VALID = [
@@ -82,6 +84,10 @@ final class ApplicationFactoryTest extends TestCase
             'converter of a wrong class' => [['converters.php' => '<?php return [stdClass::class];'], 'stdClass'],
             'reset not an array' => [['reset.php' => '<?php return "x";'], 'config/reset.php'],
             'reset without ids' => [['reset.php' => '<?php return [static fn () => null];'], 'config/reset.php'],
+            'reset of an unknown service' => [
+                ['reset.php' => '<?php return ["App\\\\Typo" => static fn () => null];'],
+                'App\\Typo',
+            ],
             'reset of a wrong type' => [['reset.php' => '<?php return ["Foo" => "bar"];'], 'config/reset.php'],
         ];
     }
@@ -156,11 +162,75 @@ final class ApplicationFactoryTest extends TestCase
         $this->assertSame(2, $service['resets']);
     }
 
+    public function testAFailingResetDoesNotPreventTheOthers(): void
+    {
+        $app = ApplicationFactory::fromDirectory($this->project([
+            'services.php' => '<?php return [];',
+            'middlewares.php' => '<?php return [G\Router\Middleware\RouterMiddleware::class];',
+            'routes.php' => '<?php return static function (G\Router\RouterInterface $router): void {'
+                . ' $router->get("/", static fn (ArrayObject $o, SplObjectStorage $s): string => "ok"); };',
+            'reset.php' => '<?php return ['
+                . 'SplObjectStorage::class => static fn () => throw new LogicException("reset failed"),'
+                . 'ArrayObject::class => static function (ArrayObject $o): void { $o["reset"] = true; }];',
+        ]));
+        $app->handle((new ServerRequestFactory())->createServerRequest('GET', '/'));
+
+        try {
+            $app->reset();
+            $this->fail('The error must be reported');
+        } catch (LogicException $e) {
+            $this->assertSame('reset failed', $e->getMessage());
+        }
+
+        $state = $app->getContainer()->get(ArrayObject::class);
+        $this->assertInstanceOf(ArrayObject::class, $state);
+        $this->assertTrue($state['reset']);
+    }
+
+    public function testAnInvalidParameterGetsThe404PageOfTheProject(): void
+    {
+        $app = ApplicationFactory::fromDirectory($this->project([
+            'services.php' => '<?php return [G\Router\Middleware\RouterMiddleware::class => static fn ('
+                . 'G\Router\RouterInterface $r) => new G\Router\Middleware\RouterMiddleware($r, static fn () '
+                . '=> (new G\Http\Message\ResponseFactory())->createResponse(404)->withHeader("X-Page", "mine"))];',
+            'middlewares.php' => '<?php return [G\Router\Middleware\RouterMiddleware::class];',
+            'routes.php' => '<?php return static function (G\Router\RouterInterface $router): void {'
+                . ' $router->get("/u/{id}", static fn (int $id): string => "ok"); };',
+        ]));
+
+        foreach (['/nope', '/u/abc'] as $path) {
+            $response = $app->handle((new ServerRequestFactory())->createServerRequest('GET', $path));
+            $this->assertSame('mine', $response->getHeaderLine('X-Page'), $path);
+        }
+    }
+
     public function testDefaultServicesAreRegistered(): void
     {
         $container = ApplicationFactory::fromDirectory($this->project([]))->getContainer();
 
         $this->assertInstanceOf(ResponseConverterInterface::class, $container->get(ResponseConverterInterface::class));
         $this->assertInstanceOf(RouterMiddleware::class, $container->get(RouterMiddleware::class));
+    }
+
+    public function testAJsonSerializableObjectIsNeverSentAsHtml(): void
+    {
+        $converter = ApplicationFactory::fromDirectory($this->project([]))->getContainer()
+            ->get(ResponseConverterInterface::class);
+        $this->assertInstanceOf(ResponseConverterInterface::class, $converter);
+
+        $result = new class implements JsonSerializable, Stringable {
+            public function jsonSerialize(): string
+            {
+                return '<script>';
+            }
+
+            public function __toString(): string
+            {
+                return '<script>';
+            }
+        };
+        $response = $converter->convert($result, (new ServerRequestFactory())->createServerRequest('GET', '/'));
+
+        $this->assertSame('application/json', $response->getHeaderLine('Content-Type'));
     }
 }

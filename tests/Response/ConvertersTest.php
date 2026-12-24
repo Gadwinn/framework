@@ -77,7 +77,7 @@ final class ConvertersTest extends TestCase
     {
         $this->expectException(JsonException::class);
 
-        $this->chain()->convert(["\xB1\x31"], $this->request);
+        $this->chain()->convert([NAN], $this->request);
     }
 
     public function testNullGivesNoContent(): void

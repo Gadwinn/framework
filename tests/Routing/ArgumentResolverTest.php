@@ -15,6 +15,7 @@ use G\Http\Message\ServerRequestFactory;
 use G\Router\Route\Route;
 use G\Router\Route\RouteInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -162,5 +163,31 @@ final class ArgumentResolverTest extends TestCase
     public function testVariadicStopsTheResolution(): void
     {
         $this->assertSame([42], $this->resolve(static fn (int $id, string ...$rest) => null));
+    }
+
+    #[TestWith([' 42'])]
+    #[TestWith(["42\n"])]
+    #[TestWith(['+42'])]
+    #[TestWith(['-0'])]
+    public function testOnlyOneSpellingOfANumberIsAccepted(string $value): void
+    {
+        $this->expectException(InvalidRouteParameterException::class);
+
+        (new ArgumentResolver(new Container()))->resolve(
+            new ReflectionFunction(static fn (int $id) => null),
+            (new ServerRequestFactory())->createServerRequest('GET', '/'),
+            (new Route('GET', '/{id}', 'target'))->setParams(['id' => $value]),
+        );
+    }
+
+    public function testNegativeZeroIsAFloat(): void
+    {
+        $arguments = (new ArgumentResolver(new Container()))->resolve(
+            new ReflectionFunction(static fn (float $id) => null),
+            (new ServerRequestFactory())->createServerRequest('GET', '/'),
+            (new Route('GET', '/{id}', 'target'))->setParams(['id' => '-0']),
+        );
+
+        $this->assertSame(0.0, abs((float) $arguments[0]));
     }
 }

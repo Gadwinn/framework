@@ -13,13 +13,14 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 
 /**
- * An array or a JsonSerializable object becomes a JSON response (200).
+ * An array or a JsonSerializable object becomes a JSON response (200). A string that is not
+ * valid UTF-8 (it may come from the URL) is encoded with the replacement character U+FFFD.
  */
 final class JsonConverter implements ResponseConverterInterface
 {
     public const string CONTENT_TYPE = 'application/json';
-    private const int FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
-
+    private const int FLAGS = JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE
+        | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
     public function __construct(
         private readonly ResponseFactoryInterface $responseFactory,
         private readonly StreamFactoryInterface $streamFactory,

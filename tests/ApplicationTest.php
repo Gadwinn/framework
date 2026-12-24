@@ -179,4 +179,28 @@ final class ApplicationTest extends TestCase
     {
         $this->assertSame(200, $this->request('HEAD', '/')->getStatusCode());
     }
+
+    public function testAMalformedRequestGives400(): void
+    {
+        $backup = $_SERVER;
+        $_SERVER = ['REQUEST_METHOD' => 'GET(', 'REQUEST_URI' => '/', 'HTTP_HOST' => 'localhost'];
+        try {
+            $this->app->run();
+        } finally {
+            $_SERVER = $backup;
+        }
+
+        $emitter = $this->app->getContainer()->get(EmitterInterface::class);
+        $this->assertInstanceOf(RecordingEmitter::class, $emitter);
+        $this->assertSame(400, $emitter->emitted[0]->getStatusCode());
+        $this->assertSame('', (string) $emitter->emitted[0]->getBody());
+    }
+
+    public function testInvalidUtf8FromTheUrlDoesNotBreakAJsonResponse(): void
+    {
+        $response = $this->request('GET', '/posts/%FF');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame("{\"slug\":\"\u{FFFD}\"}", (string) $response->getBody());
+    }
 }
