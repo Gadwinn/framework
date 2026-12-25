@@ -189,7 +189,8 @@ The arguments of the method are resolved, for each parameter, in this order:
 
 1. typed `ServerRequestInterface` → the request; typed `G\Router\Route\RouteInterface` → the matched route;
 2. named like a route parameter → its value, converted to the declared type (`int`, `float`,
-   `bool`, `string`); a value that does not convert (`/users/abc` for an `int`) gives a 404;
+   `bool`, `string`); a value that does not convert (`/users/abc`, `/users/+42` for an `int`)
+   gives the same 404 as an unknown route;
 3. typed with a class or an interface → the service from the container (an optional
    parameter such as `?Foo $foo = null` only receives a service defined in
    `config/services.php`, it is never autowired);
@@ -203,8 +204,8 @@ Union and intersection types are ignored by the rules 1 to 3.
 | Result | Response |
 |---|---|
 | `ResponseInterface` | returned as is |
-| `string`, `Stringable` | 200, `text/html; charset=utf-8` |
-| `array`, `JsonSerializable` | 200, `application/json` |
+| `array`, `JsonSerializable` | 200, `application/json` (invalid UTF-8 becomes `U+FFFD`) |
+| `string`, `Stringable` | 200, `text/html; charset=utf-8`: escape the values you insert |
 | `null` (or `void`) | 204, empty |
 
 Anything else throws a `FrameworkException` naming the type and the controller.
@@ -249,8 +250,12 @@ return [App\Http\ViewConverter::class];
 The framework catches no application exception: enable
 [`gadwinn/error-catcher-middleware`](https://github.com/Gadwinn/error-catcher-middleware) to turn
 them into error responses, otherwise they bubble up. The only errors turned into responses are
-404 and 405 from the router (with the `Allow` header) and route parameters that do not convert
-to the declared type (404).
+404 and 405 from the router (with the `Allow` header), route parameters that do not convert to
+the declared type (404), and a request the globals cannot describe, such as an invalid method
+(empty 400, before any middleware).
+
+A controller can answer with the 404 page of the project by throwing
+`G\Router\Exception\NotFoundException`.
 
 ## FrankenPHP worker mode
 
@@ -267,8 +272,8 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 $app = ApplicationFactory::fromDirectory(dirname(__DIR__));
 
-if (!function_exists('frankenphp_handle_request')) {
-    $app->run();   // classic mode (PHP-FPM, Apache, built-in server)
+if (!isset($_SERVER['FRANKENPHP_WORKER'])) {
+    $app->run();   // classic mode (PHP-FPM, Apache, built-in server, FrankenPHP without worker)
     return;
 }
 
@@ -284,14 +289,14 @@ Your own services must follow the same rule: no state kept from one request to t
 
 Some services keep a state on purpose: the identity map of `gadwinn/orm`, the current locale of
 `gadwinn/translator`... In a worker, the next request would inherit it. Declare how to reset
-them in `config/reset.php`:
+them in `config/reset.php` (`$orm->reset()` needs `gadwinn/orm` 0.2):
 
 ```php
 <?php
 // config/reset.php
 return [
     G\Orm\Contract\DbManagerInterface::class
-        => static fn (G\Orm\Contract\DbManagerInterface $orm) => $orm->unitOfWork()->clear(),
+        => static fn (G\Orm\Contract\DbManagerInterface $orm) => $orm->reset(),
     G\Translator\Runtime\Translator::class
         => static fn (G\Translator\Runtime\Translator $translator) => $translator->setLocale('en'),
 ];
@@ -300,6 +305,7 @@ return [
 `run()` calls `Application::reset()` after each request, so the worker loop above needs nothing
 more (call it yourself after `handle()` in a custom loop). A service that was not built during
 the request is skipped: it is never built (nor a database connection opened) just to be reset.
+An unknown identifier throws at startup, and a failing reset does not prevent the others.
 In classic mode the call is harmless.
 
 ## Optional packages
@@ -310,7 +316,7 @@ ready-to-enable block for each of them. Middlewares, in their order in the stack
 
 | Package | Use |
 |---|---|
-| `gadwinn/trusted-proxy-middleware` | client IP, scheme and host behind a reverse proxy |
+| `gadwinn/trusted-proxy-middleware` | client IP and scheme (host on request) behind a reverse proxy |
 | `gadwinn/error-catcher-middleware` | exceptions and PHP errors → error responses |
 | `gadwinn/fail-sentry-middleware` | blocks the IP addresses that keep failing |
 | `gadwinn/http-method-middleware` | method override (`_method`), PUT/PATCH/DELETE bodies |
@@ -337,7 +343,7 @@ Example with the proxy middleware, which needs the addresses of the proxies:
 ```php
 // config/services.php
 G\TrustedProxyMiddleware\TrustedProxyMiddleware::class
-    => static fn () => new G\TrustedProxyMiddleware\TrustedProxyMiddleware(['172.18.0.0/16']),
+    => static fn () => new G\TrustedProxyMiddleware\TrustedProxyMiddleware(['172.18.0.5']),
 ```
 
 ## Debug bar
