@@ -55,8 +55,8 @@ final class ApplicationFactory
     /** Converters of the framework, tried after those of the project */
     private const array CONVERTERS = [
         PsrResponseConverter::class,
+        JsonConverter::class, // before HtmlConverter: a JsonSerializable may also be Stringable
         HtmlConverter::class,
-        JsonConverter::class,
         NoContentConverter::class,
     ];
 
@@ -112,6 +112,12 @@ final class ApplicationFactory
             throw new FrameworkException("The container entry '" . RouterInterface::class . "' is not a router");
         }
         $routes($router);
+
+        foreach (array_keys($resetters) as $id) {
+            if (!$container->has((string) $id)) {
+                throw new FrameworkException("Unknown container entry '$id' in '" . self::RESET_FILE . "'");
+            }
+        }
 
         /** @var array<string, Closure(object): void> $resetters */
         return new Application($container, $middlewares, $resetters);
@@ -201,6 +207,7 @@ final class ApplicationFactory
 
         return $list;
     }
+
     private static function invalid(string $file, string $expected): FrameworkException
     {
         return new FrameworkException("Configuration file '$file' must return $expected");

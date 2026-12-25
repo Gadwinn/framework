@@ -29,7 +29,10 @@ final class ArgumentResolver
 {
     private const string TYPE_STRING = 'string';
     private const string TYPE_MIXED = 'mixed';
-    private const array SCALAR_TYPES = [self::TYPE_STRING, 'int', 'float', 'bool', self::TYPE_MIXED];
+    private const string NOT_CANONICAL = '/\s|^\+/';
+    private const string TYPE_INT = 'int';
+    private const string NEGATIVE_ZERO = '-0';
+    private const array SCALAR_TYPES = [self::TYPE_STRING, self::TYPE_INT, 'float', 'bool', self::TYPE_MIXED];
 
     public function __construct(private readonly ContainerInterface $container)
     {
@@ -145,8 +148,12 @@ final class ArgumentResolver
             return $value;
         }
 
-        $converted = match ($type) {
-            'int' => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
+        // filter_var() ignores spaces around the value and accepts a sign: /users/42 would
+        // also be served as "/users/%2042", "/users/+42"...
+        $isCanonical = preg_match(self::NOT_CANONICAL, $value) !== 1
+            && ($type !== self::TYPE_INT || $value !== self::NEGATIVE_ZERO);
+        $converted = !$isCanonical ? null : match ($type) {
+            self::TYPE_INT => filter_var($value, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE),
             'float' => filter_var($value, FILTER_VALIDATE_FLOAT, FILTER_NULL_ON_FAILURE),
             default => filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE),
         };

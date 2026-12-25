@@ -7,10 +7,10 @@ namespace G\Framework\Routing;
 use Closure;
 use G\Framework\Exception\FrameworkException;
 use G\Framework\Response\ResponseConverterInterface;
+use G\Router\Exception\NotFoundException;
 use G\Router\Middleware\RouterMiddleware;
 use G\Router\Route\RouteInterface;
 use Psr\Container\ContainerInterface;
-use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -28,7 +28,6 @@ use ReflectionMethod;
  */
 final class RouteDispatcher implements RequestHandlerInterface
 {
-    public const int STATUS_NOT_FOUND = 404;
     private const string INVOKE = '__invoke';
     private const int CALLABLE_ARRAY_SIZE = 2;
 
@@ -36,11 +35,12 @@ final class RouteDispatcher implements RequestHandlerInterface
         private readonly ContainerInterface $container,
         private readonly ArgumentResolver $argumentResolver,
         private readonly ResponseConverterInterface $converter,
-        private readonly ResponseFactoryInterface $responseFactory,
     ) {
     }
 
     /**
+     * @throws NotFoundException When a route parameter does not match the type declared by the
+     *                           controller: the RouterMiddleware answers as for an unknown route.
      * @throws FrameworkException On a missing route attribute, an invalid target, an
      *                            unresolvable argument or a result no converter supports.
      */
@@ -64,10 +64,9 @@ final class RouteDispatcher implements RequestHandlerInterface
 
         try {
             $arguments = $this->argumentResolver->resolve($function, $request, $route);
-        } catch (InvalidRouteParameterException) {
-            return $this->responseFactory->createResponse(self::STATUS_NOT_FOUND);
+        } catch (InvalidRouteParameterException $e) {
+            throw new NotFoundException($e->getMessage(), 0, $e);
         }
-
         $result = $function instanceof ReflectionMethod
             ? $function->invokeArgs($controller, $arguments)
             : ($function instanceof ReflectionFunction ? $function->invokeArgs($arguments) : null);

@@ -26,7 +26,7 @@ final class RouteDispatcherTest extends TestCase
     {
         $container = new Container();
         $converter = new ResponseConverter([new HtmlConverter(new ResponseFactory(), new StreamFactory())]);
-        $dispatcher = new RouteDispatcher($container, new ArgumentResolver($container), $converter, new ResponseFactory());
+        $dispatcher = new RouteDispatcher($container, new ArgumentResolver($container), $converter);
 
         /** @var callable|array<mixed>|string $target */
         $route ??= new Route('GET', '/path', $target, ['name' => 'the-route']);

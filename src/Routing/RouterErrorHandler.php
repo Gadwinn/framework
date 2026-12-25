@@ -12,7 +12,8 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * Error callback of the RouterMiddleware: an empty 404 response when no route matches,
+ * Error callback of the RouterMiddleware: an empty 404 response when no route matches (or when
+ * a NotFoundException is thrown after it, by a controller for instance),
  * an empty 405 response with the Allow header when the method is not allowed.
  *
  * A project replaces it by declaring its own RouterMiddleware in config/services.php.

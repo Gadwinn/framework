@@ -11,11 +11,14 @@ use G\Framework\Routing\RouteDispatcher;
 use G\Http\Emitter\EmitterInterface;
 use G\Http\Message\ServerRequestFactory;
 use G\Http\Server\RequestHandler;
+use InvalidArgumentException;
 use Psr\Container\ContainerInterface;
+use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Throwable;
 
 /**
  * The application: an ordered stack of PSR-15 middlewares ending with the RouteDispatcher.
@@ -27,6 +30,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 final class Application implements RequestHandlerInterface
 {
+    private const int STATUS_BAD_REQUEST = 400;
+
     private readonly RequestHandler $pipeline;
 
     /**
@@ -71,6 +76,7 @@ final class Application implements RequestHandlerInterface
 
     /**
      * Handles the request built from the PHP globals (or the given one) and emits the response.
+     * Globals that do not make a valid request get an empty 400 response.
      *
      * @throws FrameworkException When the container has no EmitterInterface.
      */
@@ -84,10 +90,28 @@ final class Application implements RequestHandlerInterface
         }
 
         try {
-            $emitter->emit($this->handle($request ?? ServerRequestFactory::createServerRequestFromGlobals()));
+            $emitter->emit($this->respond($request));
         } finally {
             $this->reset();
         }
+    }
+
+    /**
+     * No middleware runs yet when the request is built: a malformed one (an invalid method
+     * for instance) must not end as an uncaught exception that any client could cause.
+     */
+    private function respond(?ServerRequestInterface $request): ResponseInterface
+    {
+        try {
+            $request ??= ServerRequestFactory::createServerRequestFromGlobals();
+        } catch (InvalidArgumentException) {
+            $factory = $this->container->get(ResponseFactoryInterface::class);
+            assert($factory instanceof ResponseFactoryInterface);
+
+            return $factory->createResponse(self::STATUS_BAD_REQUEST);
+        }
+
+        return $this->handle($request);
     }
 
     /**
@@ -98,18 +122,31 @@ final class Application implements RequestHandlerInterface
      * With the container of the framework, a service that was not built during the request is
      * skipped (it is never built just to be reset). Another PSR-11 container cannot tell, so its
      * services are always fetched.
+     *
+     * A failing reset does not prevent the others: the first error is thrown once all are done.
+     *
+     * @throws Throwable
      */
     public function reset(): void
     {
+        $error = null;
         foreach ($this->resetters as $id => $reset) {
-            if ($this->container instanceof Container && !$this->container->isResolved($id)) {
-                continue;
-            }
+            try {
+                if ($this->container instanceof Container && !$this->container->isResolved($id)) {
+                    continue;
+                }
 
-            $service = $this->container->get($id);
-            if (is_object($service)) {
-                $reset($service);
+                $service = $this->container->get($id);
+                if (is_object($service)) {
+                    $reset($service);
+                }
+            } catch (Throwable $e) {
+                $error ??= $e;
             }
+        }
+
+        if ($error !== null) {
+            throw $error;
         }
     }
 
